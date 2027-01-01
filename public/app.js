@@ -7,6 +7,7 @@ const DOW = ["월", "화", "수", "목", "금"];
 let CFG = null;
 let sMonday = null, aMonday = null;
 let aSlots = [];           // 교수 화면: 서버가 준 이번 주 슬롯
+let aEvents = [];          // 교수 화면: 구글 캘린더 일정 (학생 화면에는 오지 않는다)
 let aPicked = new Set();   // 'YYYY-MM-DD|540'
 let pendingSlot = null;
 
@@ -189,9 +190,24 @@ async function loadAdminWeek() {
   const data = await api(`/api/admin/week?start=${aMonday}`);
   aMonday = data.monday;
   aSlots = data.slots;
+  aEvents = data.calendar.events;
+  const warn = $("#a-cal-msg");
+  warn.hidden = data.calendar.configured && !data.calendar.error;
+  warn.textContent = data.calendar.error
+    ? `구글 캘린더를 읽지 못해 일정이 반영되지 않았습니다: ${data.calendar.error}`
+    : "구글 캘린더가 아직 연결되지 않아 일정이 표시되지 않습니다. 설정 탭을 확인하십시오.";
   aPicked = new Set(aSlots.map((s) => `${s.date}|${s.startMin}`));
   $("#a-range").textContent = rangeLabel(aMonday);
   gridSkeleton($("#a-grid"), data.days, "");
+  // 종일 일정은 날짜 아래에 적는다.
+  const heads = $("#a-grid").querySelectorAll(".hd");
+  data.days.forEach((d, i) => {
+    for (const e of aEvents.filter((x) => x.allDay && x.date === d)) {
+      const tag = cellEl(`allday${e.busy ? "" : " free"}`, e.title);
+      tag.title = `종일: ${e.title}`;
+      heads[i + 1].append(tag);
+    }
+  });
   paintAdmin();
 }
 
@@ -202,6 +218,11 @@ function paintAdmin() {
     const key = c.dataset.key;
     const b = booked.get(key);
     c.className = "cell";
+    c.textContent = "";
+    const date = c.dataset.date, min = +c.dataset.min;
+    const evs = aEvents.filter((e) => e.date === date &&
+      e.startMin < min + CFG.slotMin && e.endMin > min && (e.busy || !e.allDay));
+    const busy = evs.some((e) => e.busy);
     // 지난 날짜는 학생 화면에서 잠겨 보이지 않는다. 교수 화면에서도 그게
     // 드러나야 "분명히 열었는데 학생한테 안 보인다" 는 일이 안 생긴다.
     if (c.dataset.date < CFG.today) c.classList.add("past");
@@ -215,6 +236,14 @@ function paintAdmin() {
       delete c.dataset.locked;
       c.title = `${md(c.dataset.date)} ${hhmm(+c.dataset.min)}`;
       if (aPicked.has(key)) c.classList.add("open");
+      if (busy) { c.classList.add("busy"); c.dataset.locked = "1"; }
+    }
+    if (evs.length) {
+      // 제목은 일정이 시작하는 칸(또는 그날 첫 칸)에만 적는다.
+      c.textContent = evs.filter((e) => e.startMin >= min || min === CFG.dayStart)
+        .map((e) => e.title).join(", ");
+      c.title += "\n" + evs.map((e) => `캘린더: ${e.title} ` + (e.allDay ? "(종일)"
+        : `(${hhmm(e.startMin)}~${hhmm(e.endMin)})`) + (e.busy ? "" : " · 한가함")).join("\n");
     }
   }
 }

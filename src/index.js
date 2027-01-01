@@ -101,13 +101,35 @@ async function weekRows(env, monday) {
   const { results } = await env.DB.prepare(
     `SELECT s.id, s.date, s.start_min,
             b.id AS booking_id, b.student_name, b.student_no, b.topic, b.phone,
-            b.status, b.note, b.created_at, b.decided_at
+            b.status, b.note, b.created_at, b.decided_at, b.gcal_event_id
        FROM slots s
        LEFT JOIN bookings b ON b.slot_id = s.id
       WHERE s.date IN (?, ?, ?, ?, ?)
       ORDER BY s.date, s.start_min`).bind(...days).all();
   return results || [];
 }
+
+/**
+ * 교수 캘린더의 일정. 이 앱이 승인하며 올린 면담은 이미 신청으로 보이므로 뺀다.
+ * 캘린더를 못 읽어도 면담신청은 계속 돌아야 하므로 error 로만 알린다.
+ */
+async function calendarOf(env, from, to) {
+  if (!g.isConfigured(env)) return { events: [], error: null };
+  try {
+    const [events, own] = await Promise.all([
+      g.listEvents(env, from, to),
+      env.DB.prepare("SELECT gcal_event_id AS id FROM bookings WHERE gcal_event_id IS NOT NULL").all(),
+    ]);
+    const mine = new Set((own.results || []).map((r) => r.id));
+    return { events: events.filter((e) => !mine.has(e.id)), error: null };
+  } catch (e) {
+    console.error("캘린더 읽기 실패", e);
+    return { events: [], error: String(e.message || e) };
+  }
+}
+
+const isBusy = (events, date, startMin, slotMin) => events.some((e) =>
+  e.busy && e.date === date && e.startMin < startMin + slotMin && e.endMin > startMin);
 
 // ---------------------------------------------------------------- 라우팅
 async function handleApi(req, env, url) {
@@ -154,14 +176,18 @@ async function handleApi(req, env, url) {
     const me = await needStudent(req, env);
     const monday = mondayOf(isDate(url.searchParams.get("start"))
       ? url.searchParams.get("start") : seoulToday());
-    const rows = await weekRows(env, monday);
+    const [rows, { events }] = await Promise.all([
+      weekRows(env, monday), calendarOf(env, monday, addDays(monday, 4))]);
     return json({
       monday, days: weekDays(monday),
       slots: rows.map((r) => {
+        // 교수 일정과 겹치는 칸은 그냥 "마감" 으로만 보낸다. 일정의 제목은 물론
+        // 일정 때문에 막혔다는 사실도 학생에게는 나가지 않는다.
+        const busy = isBusy(events, r.date, r.start_min, c.slotMin);
         const mine = r.booking_id && r.student_no === me.studentNo;
         return {
           id: r.id, date: r.date, startMin: r.start_min,
-          state: !r.booking_id ? "open" : mine ? "mine" : "taken",
+          state: !r.booking_id ? (busy ? "taken" : "open") : mine ? "mine" : "taken",
           ...(mine ? {
             bookingId: r.booking_id, status: r.status, topic: r.topic,
             note: r.note,
@@ -178,6 +204,11 @@ async function handleApi(req, env, url) {
       .bind(slotId).first();
     if (!slot) throw new HttpError(404, "없는 시간입니다.");
     if (slot.date < seoulToday()) throw new HttpError(400, "지난 날짜는 신청할 수 없습니다.");
+    // 화면을 연 뒤에 일정이 생겼을 수 있으니 신청 순간에 다시 본다.
+    const { events } = await calendarOf(env, slot.date, slot.date);
+    if (isBusy(events, slot.date, slot.start_min, c.slotMin)) {
+      throw new HttpError(409, "마감된 시간입니다. 다른 시간을 골라 주십시오.");
+    }
 
     // 한 학생이 같은 날 여러 칸을 잡지 않도록 한 칸만 허용한다.
     const already = await env.DB.prepare(
@@ -273,9 +304,11 @@ async function handleApi(req, env, url) {
     await needAdmin(req, env);
     const monday = mondayOf(isDate(url.searchParams.get("start"))
       ? url.searchParams.get("start") : seoulToday());
-    const rows = await weekRows(env, monday);
+    const [rows, calendar] = await Promise.all([
+      weekRows(env, monday), calendarOf(env, monday, addDays(monday, 4))]);
     return json({
       monday, days: weekDays(monday),
+      calendar: { configured: g.isConfigured(env), ...calendar },
       slots: rows.map((r) => ({
         id: r.id, date: r.date, startMin: r.start_min,
         booking: r.booking_id ? {

@@ -4,6 +4,7 @@
   --open:#d7f0dd; --open-line:#4caf72;
   --pend:#fdeec6; --pend-line:#d9a21b;
   --appr:#cfe3ff; --appr-line:#2f6fd0;
+  --busy:#e6defa; --busy-line:#7a5fc4;
   --taken:#e7e9ec; --danger:#c0392b;
 }
 @media (prefers-color-scheme: dark){
@@ -12,6 +13,7 @@
     --open:#1d3a28; --open-line:#3f8f62;
     --pend:#413318; --pend-line:#c79a28;
     --appr:#1b3356; --appr-line:#3b7ad4;
+    --busy:#352b54; --busy-line:#9c86e0;
     --taken:#262b32;
   }
 }
@@ -69,7 +71,7 @@ button:disabled{opacity:.5;cursor:default}
 .weeknav strong{min-width:210px;text-align:center}
 
 /* ---- 주간 격자 ---- */
-.grid{display:grid;grid-template-columns:64px repeat(5,1fr);gap:2px;
+.grid{display:grid;grid-template-columns:64px repeat(5,minmax(0,1fr));gap:2px;
   overflow-x:auto;user-select:none}
 .grid .hd{position:sticky;top:0;background:var(--card);text-align:center;
   font-size:13px;font-weight:600;padding:6px 0;z-index:1}
@@ -85,6 +87,12 @@ button:disabled{opacity:.5;cursor:default}
 .grid .cell.mine{background:var(--appr);box-shadow:inset 0 0 0 2px var(--accent);opacity:1}
 .grid .cell.taken{background:var(--taken);opacity:.8;cursor:not-allowed}
 .grid.admin .cell{cursor:pointer}
+.grid.admin .cell{font-size:11px;line-height:20px;padding:0 6px;overflow:hidden;
+  white-space:nowrap;text-overflow:ellipsis}
+.grid .allday{font-size:11px;font-weight:400;line-height:18px;margin:2px 2px 0;
+  padding:0 6px;border-radius:3px;overflow:hidden;white-space:nowrap;
+  text-overflow:ellipsis;background:var(--busy);box-shadow:inset 0 0 0 1px var(--busy-line)}
+.grid .allday.free{background:none;box-shadow:inset 0 0 0 1px var(--line)}
 .grid .cell.past{opacity:.25;cursor:not-allowed}
 /* 교수 화면에서는 지난 날짜도 고칠 수 있어야 하므로(잘못 연 칸 정리) 잠그지는
    않고, 지나갔다는 사실만 또렷이 보이게 한다. */
@@ -94,6 +102,8 @@ button:disabled{opacity:.5;cursor:default}
 .grid.admin .cell.past.open{background:repeating-linear-gradient(45deg,
   var(--open),var(--open) 4px,var(--taken) 4px,var(--taken) 8px);
   box-shadow:inset 0 0 0 1px var(--dim)}
+.grid.admin .cell.busy,.grid.admin .cell.busy.past{background:var(--busy);opacity:1;
+  cursor:not-allowed;box-shadow:inset 3px 0 0 var(--busy-line)}
 .grid .hd.pastday{color:var(--dim);text-decoration:line-through}
 
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--dim);
@@ -104,6 +114,7 @@ button:disabled{opacity:.5;cursor:default}
 .sw.taken{background:var(--taken)}
 .sw.mine{background:var(--appr);box-shadow:inset 0 0 0 2px var(--accent)}
 .sw.pend{background:var(--pend);box-shadow:inset 0 0 0 1px var(--pend-line)}
+.sw.busy{background:var(--busy);box-shadow:inset 3px 0 0 var(--busy-line)}
 .sw.appr{background:var(--appr);box-shadow:inset 0 0 0 1px var(--appr-line)}
 
 /* ---- 목록 ---- */
