@@ -157,10 +157,11 @@ const plusDay = (date) =>
 
 /**
  * from ~ to (양 끝 포함) 사이의 일정을 날짜별 조각으로 잘라 돌려준다.
- * [{ id, title, date, startMin, endMin, allDay, busy }]  분은 서울 시각 기준.
+ * [{ id, title, date, startMin, endMin, busy }]  분은 서울 시각 기준.
  *
+ * 종일 일정은 뺀다. "누가 출장 중" 같은 메모가 많아 면담 시간과는 상관이 없다.
  * busy 가 false 인 것은 캘린더에서 "한가함" 으로 둔 일정이다. 교수 화면에는
- * 보여 주지만 면담을 막지는 않는다. 생일·공휴일 같은 종일 일정이 보통 이렇다.
+ * 보여 주지만 면담을 막지는 않는다.
  */
 export async function listEvents(env, from, to) {
   const items = [];
@@ -190,17 +191,17 @@ export async function listEvents(env, from, to) {
   const out = [];
   for (const e of items) {
     if (e.status === "cancelled" || e.eventType === "workingLocation") continue;
+    if (!e.start?.dateTime || !e.end?.dateTime) continue;       // 종일 일정
     // 교수가 "참석 안 함" 으로 답한 초대는 일정이 아니다.
     if ((e.attendees || []).some((a) => a.self && a.responseStatus === "declined")) continue;
-    const allDay = Boolean(e.start?.date);
-    const begin = allDay ? dayStartMs(e.start.date) : Date.parse(e.start?.dateTime);
-    const end = allDay ? dayStartMs(e.end.date) : Date.parse(e.end?.dateTime);
+    const begin = Date.parse(e.start.dateTime);
+    const end = Date.parse(e.end.dateTime);
     if (!(end > begin)) continue;
     for (let d = from; d <= to; d = plusDay(d)) {   // 여러 날에 걸친 일정은 나눈다
       const d0 = dayStartMs(d);
       if (end <= d0 || begin >= d0 + DAY) continue;
       out.push({
-        id: e.id, title: e.summary || "(제목 없음)", date: d, allDay,
+        id: e.id, title: e.summary || "(제목 없음)", date: d,
         startMin: Math.max(0, Math.floor((begin - d0) / 60000)),
         endMin: Math.min(1440, Math.ceil((end - d0) / 60000)),
         busy: e.transparency !== "transparent",

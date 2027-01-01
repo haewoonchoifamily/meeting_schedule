@@ -9,6 +9,8 @@ let sMonday = null, aMonday = null;
 let aSlots = [];           // 교수 화면: 서버가 준 이번 주 슬롯
 let aEvents = [];          // 교수 화면: 구글 캘린더 일정 (학생 화면에는 오지 않는다)
 let aPicked = new Set();   // 'YYYY-MM-DD|540'
+let aForced = new Set();   // 캘린더 일정이 있어도 열기로 한 칸
+let aCalError = false;
 let pendingSlot = null;
 
 // ------------------------------------------------------------------ 통신
@@ -191,6 +193,8 @@ async function loadAdminWeek() {
   aMonday = data.monday;
   aSlots = data.slots;
   aEvents = data.calendar.events;
+  aCalError = Boolean(data.calendar.error);
+  aForced = new Set(aSlots.filter((s) => s.forced).map((s) => `${s.date}|${s.startMin}`));
   const warn = $("#a-cal-msg");
   warn.hidden = data.calendar.configured && !data.calendar.error;
   warn.textContent = data.calendar.error
@@ -199,69 +203,76 @@ async function loadAdminWeek() {
   aPicked = new Set(aSlots.map((s) => `${s.date}|${s.startMin}`));
   $("#a-range").textContent = rangeLabel(aMonday);
   gridSkeleton($("#a-grid"), data.days, "");
-  // 종일 일정은 날짜 아래에 적는다.
-  const heads = $("#a-grid").querySelectorAll(".hd");
-  data.days.forEach((d, i) => {
-    for (const e of aEvents.filter((x) => x.allDay && x.date === d)) {
-      const tag = cellEl(`allday${e.busy ? "" : " free"}`, e.title);
-      tag.title = `종일: ${e.title}`;
-      heads[i + 1].append(tag);
-    }
-  });
   paintAdmin();
 }
+
+const eventsAt = (date, min) => aEvents.filter((e) => e.date === date &&
+  e.startMin < min + CFG.slotMin && e.endMin > min);
+const isBusyAt = (date, min) => eventsAt(date, min).some((e) => e.busy);
 
 function paintAdmin() {
   const booked = new Map(aSlots.filter((s) => s.booking)
     .map((s) => [`${s.date}|${s.startMin}`, s.booking]));
   for (const c of $("#a-grid").querySelectorAll(".cell")) {
-    const key = c.dataset.key;
-    const b = booked.get(key);
-    c.className = "cell";
-    c.textContent = "";
-    const date = c.dataset.date, min = +c.dataset.min;
-    const evs = aEvents.filter((e) => e.date === date &&
-      e.startMin < min + CFG.slotMin && e.endMin > min && (e.busy || !e.allDay));
-    const busy = evs.some((e) => e.busy);
-    // 지난 날짜는 학생 화면에서 잠겨 보이지 않는다. 교수 화면에서도 그게
-    // 드러나야 "분명히 열었는데 학생한테 안 보인다" 는 일이 안 생긴다.
-    if (c.dataset.date < CFG.today) c.classList.add("past");
-    if (b) {
-      c.classList.add(b.status === "approved" ? "appr"
-        : b.status === "pending" ? "pend" : "open");
-      c.title = `${md(c.dataset.date)} ${hhmm(+c.dataset.min)} — ` +
-                `${b.name} (${b.studentNo}) ${statusKo(b.status)}`;
-      c.dataset.locked = "1";
-    } else {
-      delete c.dataset.locked;
-      c.title = `${md(c.dataset.date)} ${hhmm(+c.dataset.min)}`;
-      if (aPicked.has(key)) c.classList.add("open");
-      if (busy) { c.classList.add("busy"); c.dataset.locked = "1"; }
+    paintCell(c, booked.get(c.dataset.key));
+  }
+}
+
+function paintCell(c, b) {
+  const key = c.dataset.key, date = c.dataset.date, min = +c.dataset.min;
+  const evs = eventsAt(date, min);
+  const busy = evs.some((e) => e.busy);
+  c.className = "cell";
+  c.title = `${md(date)} ${hhmm(min)}`;
+  // 지난 날짜는 학생 화면에서 잠겨 보이지 않는다. 교수 화면에서도 그게
+  // 드러나야 "분명히 열었는데 학생한테 안 보인다" 는 일이 안 생긴다.
+  if (date < CFG.today) c.classList.add("past");
+  if (b) {
+    c.classList.add(b.status === "approved" ? "appr"
+      : b.status === "pending" ? "pend" : "open");
+    c.title += ` — ${b.name} (${b.studentNo}) ${statusKo(b.status)}`;
+    c.dataset.locked = "1";
+  } else {
+    delete c.dataset.locked;
+    if (busy && aPicked.has(key) && aForced.has(key)) {
+      c.classList.add("open", "forced");
+      c.title += " — 일정이 있지만 면담 가능";
+    } else if (busy) {
+      c.classList.add("busy");
+      c.title += " — 누르면 일정이 있어도 면담 시간으로 엽니다";
+    } else if (aPicked.has(key)) {
+      c.classList.add("open");
     }
-    if (evs.length) {
-      // 제목은 일정이 시작하는 칸(또는 그날 첫 칸)에만 적는다.
-      c.textContent = evs.filter((e) => e.startMin >= min || min === CFG.dayStart)
-        .map((e) => e.title).join(", ");
-      c.title += "\n" + evs.map((e) => `캘린더: ${e.title} ` + (e.allDay ? "(종일)"
-        : `(${hhmm(e.startMin)}~${hhmm(e.endMin)})`) + (e.busy ? "" : " · 한가함")).join("\n");
-    }
+  }
+  // 제목은 일정이 시작하는 칸(또는 그날 첫 칸)에만 적는다.
+  c.textContent = evs.filter((e) => e.startMin >= min || min === CFG.dayStart)
+    .map((e) => e.title).join(", ");
+  if (evs.length) {
+    c.title += "\n" + evs.map((e) => `캘린더: ${e.title} ` +
+      `(${hhmm(e.startMin)}~${hhmm(e.endMin)})${e.busy ? "" : " · 한가함"}`).join("\n");
   }
 }
 
 function wireAdminGrid() {
   const el = $("#a-grid");
-  let painting = false, mode = true;
+  let painting = false, mode = true, force = false;
+  const busyCell = (c) => isBusyAt(c.dataset.date, +c.dataset.min);
   const apply = (c) => {
     if (!c || !c.classList.contains("cell") || c.dataset.locked) return;
-    const key = c.dataset.key;
-    if (mode) aPicked.add(key); else aPicked.delete(key);
-    c.classList.toggle("open", mode);
+    const key = c.dataset.key, busy = busyCell(c);
+    // 빈 칸에서 끌기 시작했으면 일정이 있는 칸은 건너뛴다. 하루를 쭉 끌다가
+    // 회의 시간까지 모르고 여는 일을 막는다. 일정 칸에서 시작하면 일부러 여는 것이다.
+    if (mode && busy && !force) return;
+    if (mode) { aPicked.add(key); if (busy) aForced.add(key); }
+    else { aPicked.delete(key); aForced.delete(key); }
+    paintCell(c);
   };
   el.addEventListener("pointerdown", (e) => {
     const c = e.target.closest(".cell");
     if (!c || c.dataset.locked) return;
     painting = true;
-    mode = !aPicked.has(c.dataset.key);
+    force = busyCell(c);
+    mode = !c.classList.contains("open");
     apply(c);
     el.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -278,7 +289,9 @@ function wireAdminGrid() {
 async function saveWeek() {
   const slots = [...aPicked].map((k) => {
     const [date, m] = k.split("|");
-    return { date, startMin: Number(m) };
+    // 일정이 없어졌으면 강제 표시도 거둔다. 나중에 생길 다른 일정까지 무시하면 안 된다.
+    const forced = aForced.has(k) && (aCalError || isBusyAt(date, +m));
+    return { date, startMin: Number(m), forced };
   });
   $("#a-save").disabled = true;
   try {
