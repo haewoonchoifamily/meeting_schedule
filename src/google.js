@@ -150,6 +150,66 @@ export async function deleteEvent(env, eventId) {
   } catch { /* 캘린더가 안 지워져도 신청 처리는 계속한다 */ }
 }
 
+const DAY = 24 * 3600 * 1000;
+const dayStartMs = (date) => Date.parse(`${date}T00:00:00+09:00`);
+const plusDay = (date) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
+
+/**
+ * from ~ to (양 끝 포함) 사이의 일정을 날짜별 조각으로 잘라 돌려준다.
+ * [{ id, title, date, startMin, endMin, allDay, busy }]  분은 서울 시각 기준.
+ *
+ * busy 가 false 인 것은 캘린더에서 "한가함" 으로 둔 일정이다. 교수 화면에는
+ * 보여 주지만 면담을 막지는 않는다. 생일·공휴일 같은 종일 일정이 보통 이렇다.
+ */
+export async function listEvents(env, from, to) {
+  const items = [];
+  let pageToken = "";
+  do {
+    const q = new URLSearchParams({
+      timeMin: `${from}T00:00:00+09:00`,
+      timeMax: `${plusDay(to)}T00:00:00+09:00`,
+      singleEvents: "true",                      // 반복 일정을 낱개로 펼친다
+      orderBy: "startTime",
+      maxResults: "250",
+      timeZone: "Asia/Seoul",
+      fields: "nextPageToken,items(id,status,summary,start,end,transparency," +
+              "eventType,attendees(self,responseStatus))",
+      ...(pageToken ? { pageToken } : {}),
+    });
+    const res = await fetch(eventsUrl(env, `?${q}`), {
+      headers: { Authorization: `Bearer ${await accessToken(env)}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(explain(res.status, data));
+    items.push(...(data.items || []));
+    pageToken = data.nextPageToken || "";
+  } while (pageToken);
+
+  const out = [];
+  for (const e of items) {
+    if (e.status === "cancelled" || e.eventType === "workingLocation") continue;
+    // 교수가 "참석 안 함" 으로 답한 초대는 일정이 아니다.
+    if ((e.attendees || []).some((a) => a.self && a.responseStatus === "declined")) continue;
+    const allDay = Boolean(e.start?.date);
+    const begin = allDay ? dayStartMs(e.start.date) : Date.parse(e.start?.dateTime);
+    const end = allDay ? dayStartMs(e.end.date) : Date.parse(e.end?.dateTime);
+    if (!(end > begin)) continue;
+    for (let d = from; d <= to; d = plusDay(d)) {   // 여러 날에 걸친 일정은 나눈다
+      const d0 = dayStartMs(d);
+      if (end <= d0 || begin >= d0 + DAY) continue;
+      out.push({
+        id: e.id, title: e.summary || "(제목 없음)", date: d, allDay,
+        startMin: Math.max(0, Math.floor((begin - d0) / 60000)),
+        endMin: Math.min(1440, Math.ceil((end - d0) / 60000)),
+        busy: e.transparency !== "transparent",
+      });
+    }
+  }
+  return out;
+}
+
 /** 설정이 맞는지 확인 — 일정을 하나 만들고 바로 지운다. */
 export async function selfTest(env) {
   const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
