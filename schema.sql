@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS slots (
 
 CREATE INDEX IF NOT EXISTS idx_slots_date ON slots(date);
 
+-- 교수 캘린더에 일정이 있는데도 일부러 연 칸. 여기 있으면 일정이 막지 않는다.
+CREATE TABLE IF NOT EXISTS slot_overrides (
+  slot_id INTEGER PRIMARY KEY REFERENCES slots(id) ON DELETE CASCADE
+);
+
 -- 학생 신청. 한 칸에 한 명만 받는다(UNIQUE slot_id).
 CREATE TABLE IF NOT EXISTS bookings (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,

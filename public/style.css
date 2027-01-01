@@ -89,10 +89,6 @@ button:disabled{opacity:.5;cursor:default}
 .grid.admin .cell{cursor:pointer}
 .grid.admin .cell{font-size:11px;line-height:20px;padding:0 6px;overflow:hidden;
   white-space:nowrap;text-overflow:ellipsis}
-.grid .allday{font-size:11px;font-weight:400;line-height:18px;margin:2px 2px 0;
-  padding:0 6px;border-radius:3px;overflow:hidden;white-space:nowrap;
-  text-overflow:ellipsis;background:var(--busy);box-shadow:inset 0 0 0 1px var(--busy-line)}
-.grid .allday.free{background:none;box-shadow:inset 0 0 0 1px var(--line)}
 .grid .cell.past{opacity:.25;cursor:not-allowed}
 /* 교수 화면에서는 지난 날짜도 고칠 수 있어야 하므로(잘못 연 칸 정리) 잠그지는
    않고, 지나갔다는 사실만 또렷이 보이게 한다. */
@@ -103,7 +99,9 @@ button:disabled{opacity:.5;cursor:default}
   var(--open),var(--open) 4px,var(--taken) 4px,var(--taken) 8px);
   box-shadow:inset 0 0 0 1px var(--dim)}
 .grid.admin .cell.busy,.grid.admin .cell.busy.past{background:var(--busy);opacity:1;
-  cursor:not-allowed;box-shadow:inset 3px 0 0 var(--busy-line)}
+  box-shadow:inset 3px 0 0 var(--busy-line)}
+.grid.admin .cell.forced{box-shadow:inset 3px 0 0 var(--busy-line),
+  inset 0 0 0 1px var(--open-line)}
 .grid .hd.pastday{color:var(--dim);text-decoration:line-through}
 
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--dim);
@@ -114,6 +112,8 @@ button:disabled{opacity:.5;cursor:default}
 .sw.taken{background:var(--taken)}
 .sw.mine{background:var(--appr);box-shadow:inset 0 0 0 2px var(--accent)}
 .sw.pend{background:var(--pend);box-shadow:inset 0 0 0 1px var(--pend-line)}
+.sw.forced{background:var(--open);box-shadow:inset 3px 0 0 var(--busy-line),
+  inset 0 0 0 1px var(--open-line)}
 .sw.busy{background:var(--busy);box-shadow:inset 3px 0 0 var(--busy-line)}
 .sw.appr{background:var(--appr);box-shadow:inset 0 0 0 1px var(--appr-line)}
 

@@ -99,11 +99,12 @@ async function needStudent(req, env) {
 async function weekRows(env, monday) {
   const days = weekDays(monday);
   const { results } = await env.DB.prepare(
-    `SELECT s.id, s.date, s.start_min,
+    `SELECT s.id, s.date, s.start_min, o.slot_id IS NOT NULL AS forced,
             b.id AS booking_id, b.student_name, b.student_no, b.topic, b.phone,
             b.status, b.note, b.created_at, b.decided_at, b.gcal_event_id
        FROM slots s
        LEFT JOIN bookings b ON b.slot_id = s.id
+       LEFT JOIN slot_overrides o ON o.slot_id = s.id
       WHERE s.date IN (?, ?, ?, ?, ?)
       ORDER BY s.date, s.start_min`).bind(...days).all();
   return results || [];
@@ -183,7 +184,8 @@ async function handleApi(req, env, url) {
       slots: rows.map((r) => {
         // 교수 일정과 겹치는 칸은 그냥 "마감" 으로만 보낸다. 일정의 제목은 물론
         // 일정 때문에 막혔다는 사실도 학생에게는 나가지 않는다.
-        const busy = isBusy(events, r.date, r.start_min, c.slotMin);
+        // 교수가 일정이 있어도 열겠다고 한 칸(forced)은 막지 않는다.
+        const busy = !r.forced && isBusy(events, r.date, r.start_min, c.slotMin);
         const mine = r.booking_id && r.student_no === me.studentNo;
         return {
           id: r.id, date: r.date, startMin: r.start_min,
@@ -200,14 +202,18 @@ async function handleApi(req, env, url) {
   if (path === "/api/bookings" && method === "POST") {
     const me = await needStudent(req, env);
     const { slotId, topic, phone } = await body();
-    const slot = await env.DB.prepare("SELECT id, date, start_min FROM slots WHERE id = ?")
+    const slot = await env.DB.prepare(
+      `SELECT s.id, s.date, s.start_min, o.slot_id IS NOT NULL AS forced
+         FROM slots s LEFT JOIN slot_overrides o ON o.slot_id = s.id WHERE s.id = ?`)
       .bind(slotId).first();
     if (!slot) throw new HttpError(404, "없는 시간입니다.");
     if (slot.date < seoulToday()) throw new HttpError(400, "지난 날짜는 신청할 수 없습니다.");
     // 화면을 연 뒤에 일정이 생겼을 수 있으니 신청 순간에 다시 본다.
-    const { events } = await calendarOf(env, slot.date, slot.date);
-    if (isBusy(events, slot.date, slot.start_min, c.slotMin)) {
-      throw new HttpError(409, "마감된 시간입니다. 다른 시간을 골라 주십시오.");
+    if (!slot.forced) {
+      const { events } = await calendarOf(env, slot.date, slot.date);
+      if (isBusy(events, slot.date, slot.start_min, c.slotMin)) {
+        throw new HttpError(409, "마감된 시간입니다. 다른 시간을 골라 주십시오.");
+      }
     }
 
     // 한 학생이 같은 날 여러 칸을 잡지 않도록 한 칸만 허용한다.
@@ -310,7 +316,7 @@ async function handleApi(req, env, url) {
       monday, days: weekDays(monday),
       calendar: { configured: g.isConfigured(env), ...calendar },
       slots: rows.map((r) => ({
-        id: r.id, date: r.date, startMin: r.start_min,
+        id: r.id, date: r.date, startMin: r.start_min, forced: Boolean(r.forced),
         booking: r.booking_id ? {
           id: r.booking_id, name: r.student_name, studentNo: r.student_no,
           topic: r.topic, phone: r.phone, status: r.status, note: r.note,
@@ -329,14 +335,14 @@ async function handleApi(req, env, url) {
     const days = new Set(weekDays(monday));
     const step = c.slotMin;
 
-    const want = new Set();
+    const want = new Map();                      // "날짜|분" -> 강제로 열었나
     for (const s of Array.isArray(slots) ? slots : []) {
       if (!days.has(s.date)) throw new HttpError(400, "이번 주가 아닌 날짜가 있습니다.");
       const m = Number(s.startMin);
       if (!Number.isInteger(m) || m < c.dayStart || m >= c.dayEnd || m % step !== 0) {
         throw new HttpError(400, "시간 칸이 잘못됐습니다.");
       }
-      want.add(`${s.date}|${m}`);
+      want.set(`${s.date}|${m}`, s.forced === true);
     }
 
     const existing = await weekRows(env, monday);
@@ -355,17 +361,28 @@ async function handleApi(req, env, url) {
           continue;
         }
         stmts.push(env.DB.prepare("DELETE FROM slots WHERE id = ?").bind(r.id));
+      } else if (want.get(key) !== Boolean(r.forced)) {
+        stmts.push(env.DB.prepare(want.get(key)
+          ? "INSERT OR IGNORE INTO slot_overrides (slot_id) VALUES (?)"
+          : "DELETE FROM slot_overrides WHERE slot_id = ?").bind(r.id));
       }
     }
-    for (const key of want) {
+    let added = 0;
+    for (const [key, forced] of want) {
       if (keep.has(key)) continue;
       const [date, m] = key.split("|");
       stmts.push(env.DB.prepare(
         "INSERT OR IGNORE INTO slots (date, start_min, created_at) VALUES (?, ?, ?)")
         .bind(date, Number(m), now));
+      if (forced) {
+        added++;
+        stmts.push(env.DB.prepare(
+          `INSERT OR IGNORE INTO slot_overrides (slot_id)
+           SELECT id FROM slots WHERE date = ? AND start_min = ?`).bind(date, Number(m)));
+      }
     }
     if (stmts.length) await env.DB.batch(stmts);
-    return json({ ok: true, changed: stmts.length, blocked });
+    return json({ ok: true, changed: stmts.length - added, blocked });
   }
 
   // 지난 주 패턴을 이번 주로 복사
